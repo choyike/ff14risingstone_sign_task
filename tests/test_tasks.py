@@ -48,6 +48,28 @@ class ClientTests(unittest.TestCase):
         self.request.return_value = response({"code": 10001})
         self.assertEqual(client.sign_in()["code"], 10001)
 
+    def test_alternate_sign_in_code_keeps_server_message_in_log(self):
+        self.request.return_value = response(
+            {"code": 10001, "msg": "already signed in"}
+        )
+        with self.assertLogs(level="INFO") as logs:
+            client.sign_in()
+        self.assertIn("already signed in", " ".join(logs.output))
+
+    def test_success_message_is_redacted_and_excludes_response_data(self):
+        self.request.return_value = response(
+            {
+                "code": 10001,
+                "msg": "already signed in test-session test-agent",
+                "data": "private response data",
+            }
+        )
+        with self.assertLogs(level="INFO") as logs:
+            client.sign_in()
+        message = " ".join(logs.output)
+        for private in ("test-session", "test-agent", "private response data"):
+            self.assertNotIn(private, message)
+
     def test_accepts_numeric_string_code(self):
         self.request.return_value = response({"code": "10000"})
         self.assertEqual(client.sign_in()["code"], "10000")

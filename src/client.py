@@ -176,7 +176,11 @@ def sign_in():
         params={"tempsuid": str(uuid.uuid4())},
         data={"tempsuid": str(uuid.uuid4())},
     )
-    logging.info("签到请求完成，业务状态码 %s", result["code"])
+    logging.info(
+        "签到请求完成，业务状态码 %s，%s",
+        _safe_message(result["code"]),
+        _safe_message(result.get("msg", "未提供消息")),
+    )
     return result
 
 
