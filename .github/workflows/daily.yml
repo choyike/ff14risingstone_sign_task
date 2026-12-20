@@ -9,8 +9,8 @@ on:
       - "pyproject.toml"
       - "uv.lock"
   schedule:
-    # Run at 09:30 and 17:30 Asia/Shanghai. The second run retries missed work.
-    - cron: "30 1,9 * * *"
+    # Run at 08:30 and 14:30 Asia/Shanghai (UTC+8). The second run retries missed work.
+    - cron: "30 0,6 * * *"
   workflow_dispatch:
 
 permissions:
