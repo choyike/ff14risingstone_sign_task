@@ -24,7 +24,7 @@ HEADERS = {
 # Keep the two sign-in codes accepted by the original script.
 SUCCESS_CODES = frozenset({10000})
 SIGN_IN_CODES = SUCCESS_CODES | {10001}
-RETRYABLE_HTTP_CODES = frozenset({408, 429, 500, 502, 503, 504})
+RETRYABLE_HTTP_CODES = frozenset({408, 429, 500, 502, 503, 504, 522, 524})
 
 
 class APIError(RuntimeError):
@@ -42,6 +42,27 @@ def _safe_message(value: Any) -> str:
         if separator and value:
             message = message.replace(value, "[redacted]")
     return message[:200]
+
+
+def _http_error_reason(response: requests.Response) -> str:
+    details = [f"HTTP {response.status_code}"]
+    try:
+        payload = response.json()
+    except ValueError:
+        payload = None
+    if isinstance(payload, dict):
+        code = payload.get("code")
+        if isinstance(code, (int, str)) and not isinstance(code, bool):
+            details.append(f"业务状态码 {_safe_message(code)}")
+        message = payload.get("msg")
+        if isinstance(message, str) and message:
+            details.append(_safe_message(message))
+    # Only selected diagnostic fields are logged. Never dump headers or bodies.
+    for header in ("Server", "EO-LOG-UUID", "CF-Ray"):
+        value = response.headers.get(header)
+        if value:
+            details.append(f"{header}={_safe_message(value)}")
+    return "，".join(details)
 
 
 def _business_code(payload: dict[str, Any], path: str) -> int:
@@ -88,13 +109,13 @@ def _request_json(
         else:
             status = response.status_code
             if status in RETRYABLE_HTTP_CODES:
-                reason = f"HTTP {status}"
+                reason = _http_error_reason(response)
                 try:
                     retry_after = float(response.headers.get("Retry-After", "0"))
                 except ValueError:
                     pass
             elif not 200 <= status < 300:
-                raise APIError(f"{path} 请求失败，HTTP {status}")
+                raise APIError(f"{path} 请求失败，{_http_error_reason(response)}")
             else:
                 try:
                     payload = response.json()

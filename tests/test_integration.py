@@ -11,6 +11,15 @@ import unittest
 
 class IntegrationTests(unittest.TestCase):
     def test_cli_retries_and_writes_summary_using_local_http_server(self):
+        self.run_cli_case(503)
+
+    def test_cli_retries_edge_timeout_then_accepts_already_signed_in(self):
+        self.run_cli_case(522)
+
+    def test_cli_reports_exhausted_edge_timeout_in_summary(self):
+        self.run_cli_case(522, fail=True)
+
+    def run_cli_case(self, status, *, fail=False):
         calls = []
 
         class Handler(BaseHTTPRequestHandler):
@@ -20,8 +29,8 @@ class IntegrationTests(unittest.TestCase):
             def do_POST(self):
                 calls.append(("POST", self.path.split("?")[0]))
                 self.rfile.read(int(self.headers.get("Content-Length", "0")))
-                if len(calls) == 1:
-                    self.send_response(503)
+                if fail or len(calls) == 1:
+                    self.send_response(status)
                     self.end_headers()
                     self.wfile.write(b"unavailable")
                     return
@@ -76,6 +85,14 @@ class IntegrationTests(unittest.TestCase):
                     timeout=20,
                     check=False,
                 )
+                if fail:
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertEqual(calls, [("POST", "/api/home/sign/signIn")] * 2)
+                    self.assertIn("HTTP 522", result.stderr)
+                    self.assertIn("HTTP 522", summary.read_text(encoding="utf-8"))
+                    self.assertNotIn("integration-secret", result.stderr)
+                    self.assertNotIn("integration-agent", result.stderr)
+                    return
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(
                     calls,

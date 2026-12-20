@@ -1,3 +1,4 @@
+from html import escape
 import logging
 import os
 from pathlib import Path
@@ -23,7 +24,7 @@ def _write_summary(results: list[tuple[str, str]]) -> None:
             with Path(summary_path).open("a", encoding="utf-8") as summary:
                 summary.write("## 石之家每日任务\n\n")
                 for task, result in results:
-                    summary.write(f"- {task} — {result}\n")
+                    summary.write(f"- {escape(task)} — {escape(result)}\n")
         except OSError:
             logging.warning("无法写入 GitHub 任务摘要")
 
@@ -52,7 +53,7 @@ def main() -> int:
         sign_in()
     except APIError as exc:
         logging.error("签到失败，%s", exc)
-        _write_summary([("签到", "失败，请查看错误日志")])
+        _write_summary([("签到", f"失败，{exc}")])
         return 1
     results.append(("签到", "完成"))
 
@@ -61,7 +62,7 @@ def main() -> int:
             _check_house()
         except APIError as exc:
             logging.error("房屋检查失败，%s", exc)
-            results.append(("房屋检查", "失败或发现拆除倒计时，请查看日志"))
+            results.append(("房屋检查", f"失败，{exc}"))
             failed = True
         else:
             results.append(("房屋检查", "完成"))
@@ -72,7 +73,7 @@ def main() -> int:
             rewards = get_sign_reward_list(month)
         except APIError as exc:
             logging.error("签到已完成，查询奖励失败，%s", exc)
-            results.append(("签到奖励", "查询失败，签到已完成"))
+            results.append(("签到奖励", f"查询失败，签到已完成，{exc}"))
             failed = True
         else:
             available = [
@@ -81,16 +82,19 @@ def main() -> int:
                 if reward.is_get == SignRewardItemGetType.AVAILABLE
             ]
             claimed = 0
+            claim_errors: list[str] = []
             for reward in available:
                 logging.info("开始领取签到奖励，ID %s", reward.id)
                 try:
                     get_sign_reward(reward.id, month)
                 except APIError as exc:
                     logging.error("奖励 %s 领取失败，%s", reward.id, exc)
+                    claim_errors.append(f"奖励 {reward.id} 失败，{exc}")
                     failed = True
                 else:
                     claimed += 1
             results.append(("签到奖励", f"领取 {claimed}/{len(available)} 项"))
+            results.extend(("签到奖励", error) for error in claim_errors)
 
     _write_summary(results)
     return int(failed)

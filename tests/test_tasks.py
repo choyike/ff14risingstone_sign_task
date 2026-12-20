@@ -70,6 +70,67 @@ class ClientTests(unittest.TestCase):
                 client.sign_in()
                 self.assertEqual(self.request.call_count, 2)
 
+    def test_edge_timeout_retries_are_bounded(self):
+        for status in (522, 524):
+            with self.subTest(status=status):
+                self.request.reset_mock(side_effect=True)
+                self.sleep.reset_mock()
+                self.request.return_value = response({"code": 10522}, status=status)
+                with self.assertRaisesRegex(client.APIError, f"HTTP {status}"):
+                    client.sign_in()
+                self.assertEqual(self.request.call_count, 3)
+                self.assertEqual(self.sleep.call_count, 2)
+
+    def test_non_success_http_is_not_accepted_as_already_signed_in(self):
+        self.request.return_value = response({"code": 10001}, status=522)
+        with self.assertRaisesRegex(client.APIError, "HTTP 522"):
+            client.sign_in()
+        self.assertEqual(self.request.call_count, 3)
+
+    def test_edge_timeout_on_other_writes_does_not_retry(self):
+        self.request.return_value = response(status=522)
+        with self.assertRaisesRegex(client.APIError, "HTTP 522"):
+            client.comment()
+        self.request.assert_called_once()
+        self.sleep.assert_not_called()
+
+    def test_http_error_contains_only_selected_redacted_diagnostics(self):
+        self.request.return_value = response(
+            {
+                "code": 10522,
+                "msg": "failure test-session test-agent\nnext line",
+                "data": "private response data",
+            },
+            status=522,
+            headers={
+                "Server": "TencentEdgeOne",
+                "EO-LOG-UUID": "trace-id",
+                "Set-Cookie": "private response cookie",
+            },
+        )
+        with self.assertRaises(client.APIError) as caught:
+            client.sign_in()
+        message = str(caught.exception)
+        for expected in ("HTTP 522", "10522", "TencentEdgeOne", "trace-id"):
+            self.assertIn(expected, message)
+        for private in (
+            "test-session",
+            "test-agent",
+            "private response data",
+            "private response cookie",
+            "\n",
+        ):
+            self.assertNotIn(private, message)
+
+    def test_non_json_http_error_does_not_dump_response_body(self):
+        error = response(status=522)
+        error.json.side_effect = ValueError("sensitive response body")
+        self.request.return_value = error
+        with self.assertRaises(client.APIError) as caught:
+            client.sign_in()
+        self.assertIn("HTTP 522", str(caught.exception))
+        self.assertNotIn("sensitive response body", str(caught.exception))
+
     def test_honors_retry_after_seconds(self):
         self.request.side_effect = [
             response(status=429, headers={"Retry-After": "10"}),
@@ -217,14 +278,17 @@ class MainTests(unittest.TestCase):
         self.sign.side_effect = client.APIError("mock authentication failure")
         self.assertEqual(main(), 1)
         self.reward_list.assert_not_called()
-        self.assertIn("签到 — 失败", self.summary.read_text(encoding="utf-8"))
+        self.assertIn(
+            "签到 — 失败，mock authentication failure",
+            self.summary.read_text(encoding="utf-8"),
+        )
 
     def test_reward_failure_preserves_successful_sign_in(self):
         self.reward_list.side_effect = client.APIError("mock unavailable")
         self.assertEqual(main(), 1)
         summary = self.summary.read_text(encoding="utf-8")
         self.assertIn("签到 — 完成", summary)
-        self.assertIn("查询失败", summary)
+        self.assertIn("查询失败，签到已完成，mock unavailable", summary)
 
     def test_claims_only_available_rewards(self):
         self.reward_list.return_value = [
@@ -244,6 +308,9 @@ class MainTests(unittest.TestCase):
         self.assertEqual(main(), 1)
         self.assertEqual(self.claim.call_count, 2)
         self.assertIn("领取 1/2 项", self.summary.read_text(encoding="utf-8"))
+        self.assertIn(
+            "奖励 1 失败，mock failure", self.summary.read_text(encoding="utf-8")
+        )
 
     def test_rewards_can_be_disabled(self):
         with patch.object(settings, "input_get_sign_reward", False):
@@ -262,6 +329,16 @@ class MainTests(unittest.TestCase):
         with patch.object(settings, "input_check_house_remain", True):
             self.assertEqual(main(), 1)
         self.reward_list.assert_called_once()
+
+    def test_summary_escapes_server_error_html(self):
+        self.sign.side_effect = client.APIError(
+            "HTTP 522 <details>server error</details>"
+        )
+        self.assertEqual(main(), 1)
+        summary = self.summary.read_text(encoding="utf-8")
+        self.assertIn("HTTP 522", summary)
+        self.assertIn("&lt;details&gt;", summary)
+        self.assertNotIn("<details>", summary)
 
     def test_unwritable_summary_does_not_change_task_result(self):
         with patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": self.temp}):
