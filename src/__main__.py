@@ -1,57 +1,100 @@
 import logging
-from typing import Any
+import os
+from pathlib import Path
 
 from . import settings
-from .client import get_sign_reward, get_sign_reward_list, get_user_info, sign_in
+from .client import (
+    APIError,
+    get_sign_reward,
+    get_sign_reward_list,
+    get_user_info,
+    sign_in,
+)
 from .models import SignRewardItemGetType
 from .utils import get_current_month
 
 
-def main():
+def _write_summary(results: list[tuple[str, str]]) -> None:
+    for task, result in results:
+        logging.info("%s — %s", task, result)
+    summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary_path:
+        try:
+            with Path(summary_path).open("a", encoding="utf-8") as summary:
+                summary.write("## 石之家每日任务\n\n")
+                for task, result in results:
+                    summary.write(f"- {task} — {result}\n")
+        except OSError:
+            logging.warning("无法写入 GitHub 任务摘要")
+
+
+def _check_house() -> None:
+    user_info = get_user_info()
+    data = user_info.get("data")
+    if not isinstance(data, dict):
+        raise APIError("用户资料格式错误，无法检查房屋")
+    characters = data.get("characterDetail") or []
+    if not isinstance(characters, list):
+        raise APIError("角色资料格式错误，无法检查房屋")
+    for character in characters:
+        if not isinstance(character, dict):
+            raise APIError("角色资料格式错误，无法检查房屋")
+        house_remain_day = character.get("house_remain_day")
+        if house_remain_day:
+            raise APIError(f"房屋拆除倒计时为 {house_remain_day} 天")
+
+
+def main() -> int:
+    results: list[tuple[str, str]] = []
+    failed = False
     logging.info("开始签到")
-    sign_in()
-    # do_seal(SealType.SIGN)
-
-    # logging.info("开始点赞")
-    # counter = 0
-    # for _ in range(10):
-    #     time.sleep(3)
-    #     r = like()
-    #     if r.json()["data"] == 1:
-    #         counter += 1
-    #         logging.info(f"第{counter}次点赞结束")
-
-    # time.sleep(3)
-    # do_seal(SealType.LIKE)
-
-    # logging.info("开始评论")
-    # time.sleep(3)
-    # comment()
-    # do_seal(SealType.COMMENT)
-
-    # logging.info("任务完成")
+    try:
+        sign_in()
+    except APIError as exc:
+        logging.error("签到失败，%s", exc)
+        _write_summary([("签到", "失败，请查看错误日志")])
+        return 1
+    results.append(("签到", "完成"))
 
     if settings.input_check_house_remain:
-        logging.info("开始检查房屋拆除倒计时")
-        user_info: dict[str, Any] = get_user_info()
-        house_remain_day = (
-            user_info.get("data", {})
-            .get("characterDetail", [{}])[0]
-            .get("house_remain_day")
-        )
-        if house_remain_day:
-            raise Exception(f"房屋拆除倒计时：{house_remain_day}")
+        try:
+            _check_house()
+        except APIError as exc:
+            logging.error("房屋检查失败，%s", exc)
+            results.append(("房屋检查", "失败或发现拆除倒计时，请查看日志"))
+            failed = True
+        else:
+            results.append(("房屋检查", "完成"))
 
     if settings.input_get_sign_reward:
-        reward_list = get_sign_reward_list(get_current_month())
-        logging.info(f"本月奖励列表：{reward_list}")
-        for reward in filter(
-            lambda reward: reward.is_get == SignRewardItemGetType.AVAILABLE, reward_list
-        ):
-            logging.info(f"开始领取签到奖励：{reward.item_name}")
-            r = get_sign_reward(reward.id, get_current_month())
-            logging.info(r.json())
+        month = get_current_month()
+        try:
+            rewards = get_sign_reward_list(month)
+        except APIError as exc:
+            logging.error("签到已完成，查询奖励失败，%s", exc)
+            results.append(("签到奖励", "查询失败，签到已完成"))
+            failed = True
+        else:
+            available = [
+                reward
+                for reward in rewards
+                if reward.is_get == SignRewardItemGetType.AVAILABLE
+            ]
+            claimed = 0
+            for reward in available:
+                logging.info("开始领取签到奖励，ID %s", reward.id)
+                try:
+                    get_sign_reward(reward.id, month)
+                except APIError as exc:
+                    logging.error("奖励 %s 领取失败，%s", reward.id, exc)
+                    failed = True
+                else:
+                    claimed += 1
+            results.append(("签到奖励", f"领取 {claimed}/{len(available)} 项"))
+
+    _write_summary(results)
+    return int(failed)
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

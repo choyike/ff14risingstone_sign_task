@@ -1,19 +1,43 @@
 name: Daily Tasks
 
 on:
+  push:
+    branches: [master]
+    paths:
+      - "src/**"
+      - ".github/workflows/daily.yml"
+      - "pyproject.toml"
+      - "uv.lock"
   schedule:
-    # Runs at 9:30 am UTC+8 every day
-    - cron: "30 1 * * *"
+    # Run at 09:30 and 17:30 Asia/Shanghai. The second run retries missed work.
+    - cron: "30 1,9 * * *"
   workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: daily-tasks-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   run-tasks:
     name: Run FF14 Risingstone Tasks
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
 
-      - uses: docker://ghcr.io/starhearthunt/ff14risingstone_sign_task:master
+      - name: Setup Python and uv
+        uses: astral-sh/setup-uv@v10.4.2
         with:
-          cookie: ${{ secrets.COOKIE }}
-          user_agent: ${{ secrets.USER_AGENT }}
+          version: "0.14.0"
+          python-version: "3.12"
+          enable-cache: true
+
+      - name: Run daily tasks
+        run: uv run --frozen --no-dev python -m src
+        env:
+          INPUT_COOKIE: ${{ secrets.COOKIE }}
+          INPUT_USER_AGENT: ${{ secrets.USER_AGENT }}
+          PYTHONUNBUFFERED: "1"

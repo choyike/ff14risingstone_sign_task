@@ -2,6 +2,5 @@ import logging
 
 from .models import Settings
 
-logging.basicConfig(level=logging.INFO)
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 settings = Settings()
-logging.debug(f"Settings: {settings.model_dump_json()}")

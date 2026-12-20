@@ -2,29 +2,15 @@
 
 ## 使用方法
 
-- Fork 本仓库或者通过手动在仓库中新建 `.github/workflows/daily.yml` 文件，内容如下：
+Fork 本仓库，在 GitHub Actions 页面启用工作流，然后配置下面的两个 Secret。
+仓库自带的 `Daily Tasks` 会直接运行当前 fork 的代码，使用 Python 3.12 和
+`uv.lock` 中的运行依赖，不依赖上游作者发布的 Docker 镜像。
 
-```yaml
-name: Daily Tasks
-
-on:
-  schedule:
-    # Runs at 10:30 am UTC+8 every day
-    - cron: "30 2 * * *"
-  workflow_dispatch:
-
-jobs:
-  run-tasks:
-    name: Run FF14 Risingstone Tasks
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-
-      - uses: docker://ghcr.io/starhearthunt/ff14risingstone_sign_task:master
-        with:
-          cookie: ${{ secrets.COOKIE }}
-          user_agent: ${{ secrets.USER_AGENT }}
-```
+- 每天北京时间 09:30 执行，17:30 再次执行以补做未完成的任务。
+- 修改源码、依赖或每日工作流并推送到 `master` 后会自动执行。
+- 可以在 Actions > Daily Tasks > Run workflow 手动执行。
+- 同一分支的每日任务串行执行。GitHub 定时任务可能延迟，不保证准点启动。
+- 签到和领奖分别显示在运行摘要中，任一启用任务最终失败会保留失败状态。
 
 - 在 Settings > Secrets and variables > Actions，添加如下 Secret
 
@@ -60,7 +46,8 @@ Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like 
 
 ### 可选配置项
 
-可选配置项可以从 action 文件的 with 段传入，和必填项一样。
+使用 Docker Action 时，可选配置项可从 `with` 传入。直接运行 Python 时，
+将配置名加上 `INPUT_` 前缀并转为大写，例如 `INPUT_GET_SIGN_REWARD=false`。
 
 - `base_url`：API 的入口域名。默认值：`https://apiff14risingstones.web.sdo.com`
 - `comment_content`：完成评论任务时的评论内容。默认值：`<p><span class="at-emo">[emo6]</span>&nbsp;</p>`
@@ -68,6 +55,32 @@ Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like 
 - `comment_post_id`：完成评论任务时要评论的根帖子 id。默认值：`8`
 - `check_house_remain`：是否检查角色房屋拆除倒计时。默认值：`false`
 - `get_sign_reward`：是否使用脚本领取当月签到奖励。默认值：`true`
+
+
+- `request_attempts`：临时错误的最大请求次数，默认 `4`，范围 `1` 至 `6`。
+- `request_timeout`：单次请求的读取超时秒数，默认 `30`，连接超时固定为 `10` 秒。
+- `retry_delay`：重试的初始等待秒数，默认 `5`，后续指数增加并添加少量随机延迟。
+
+连接错误、超时、HTTP 408/429/500/502/503/504 和非 JSON 响应会有限重试。
+签到和指定奖励的领取允许重试。评论、点赞等其他写操作不自动重试。
+认证失效和其他业务错误会直接报错。Cookie 到期后仍需在 GitHub Secrets 中更新，
+`USER_AGENT` 应与获取该 Cookie 时的请求一致。日志不会输出完整请求头或配置。
+
+## 本地验证
+
+不需要真实 Cookie，测试会模拟接口响应，不访问签到接口。
+
+```bash
+uv sync --frozen --dev
+uv run --no-sync python -m unittest discover -s tests -v
+uv run --no-sync ruff check .
+uv run --no-sync ruff format --check .
+```
+
+## Docker 镜像
+
+`Docker Image` 工作流向当前仓库对应的 GHCR 地址发布镜像，支持手动触发。
+每日任务独立运行，镜像发布状态不会阻止定时签到。
 
 ## 许可证
 

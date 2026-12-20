@@ -27,6 +27,19 @@ inputs:
     description: Whether to auto get the sign reward
     required: false
 
+  request_attempts:
+    description: Maximum attempts for transient failures
+    required: false
+    default: "4"
+  request_timeout:
+    description: Per-request read timeout in seconds
+    required: false
+    default: "30"
+  retry_delay:
+    description: Initial retry delay in seconds
+    required: false
+    default: "5"
+
 runs:
   using: docker
   image: Dockerfile
